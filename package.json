@@ -1,0 +1,1 @@
+{"name":"nightfall-server","version":"3.0.0","private":true,"main":"nightfall_server.js","scripts":{"start":"node nightfall_server.js","test":"node test.js"},"engines":{"node":">=18"}}
