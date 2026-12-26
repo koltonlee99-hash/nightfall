@@ -83,6 +83,7 @@ const fail = (c, why) => send(c, { t: 'error', why });
 const byName = n => accounts[names.get(String(n || '').toLowerCase())];
 const friends = c => send(c, { t: 'friends', friends: c.acc.friends.map(i => accounts[i]).filter(Boolean).map(view), requests: c.acc.requests.map(i => accounts[i]).filter(Boolean).map(view) });
 const tell = id => { const o = online.get(id); if (o) friends(o); };
+const footballList = () => Object.fromEntries(['td', 'tk', 'w'].map(k => [k, Object.values(accounts).filter(a => a.fb && a.fb[k] > 0).sort((a, b) => b.fb[k] - a.fb[k] || a.made - b.made).slice(0, 10).map(a => [a.name, a.fb[k]])]));
 const ops = {
   hello(c, m) {
     if (c.acc) return; if (m.v !== VERSION) return fail(c, 'Update the game to play online');
@@ -109,7 +110,9 @@ const ops = {
   },
   quick(c) { const r = [...rooms.values()].filter(r => r.public && r !== c.room && !r.match && r.members.size < MAX).sort((a, b) => b.members.size - a.members.size)[0]; r ? join(c, r) : open(c, true); },
   leave(c) { leave(c); }, kick() { },
-  board(c) { send(c, { t: 'board', rows: Object.values(accounts).sort((a, b) => b.xp - a.xp || a.made - b.made).slice(0, 10).map(view), rank: 1 + Object.values(accounts).filter(a => a.xp > c.acc.xp).length }); },
+  // Football numbers for the board in the main lobby. Only upwards, and never crazy numbers.
+  football(c, m) { const f = c.acc.fb || (c.acc.fb = { td: 0, tk: 0, w: 0 }); for (const k of ['td', 'tk', 'w']) if (Number.isFinite(m[k])) f[k] = Math.max(f[k], Math.min(9999, Math.max(0, Math.floor(m[k])))); dirty = true; },
+  board(c) { send(c, { t: 'board', fb: footballList(), rows: Object.values(accounts).sort((a, b) => b.xp - a.xp || a.made - b.made).slice(0, 10).map(view), rank: 1 + Object.values(accounts).filter(a => a.xp > c.acc.xp).length }); },
   friend_add(c, m) {
     const a = byName(m.name) || accounts[m.id], me = c.acc; if (!a || a === me) return fail(c, 'No player with that name'); if (me.friends.includes(a.id)) return fail(c, 'You are already friends');
     if (me.requests.includes(a.id)) return ops.friend_yes(c, { id: a.id }); if (!a.requests.includes(me.id)) { if (a.requests.length >= 50) return fail(c, 'They have too many requests'); a.requests.push(me.id); dirty = true; } tell(a.id); send(c, { t: 'note', text: 'Friend request sent to ' + a.name });
