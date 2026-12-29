@@ -36,6 +36,20 @@ const greetMod = c => { if (isMod(c)) send(c, { t: 'mod', on: true }); else if (
 const owners = r => { const peers = [...r.members].filter(([, m]) => m.owner).map(([p]) => p); for (const m of r.members.values()) send(m, { t: 'owners', peers }); };
 function kick(c, mine = true) { send(c, { t: 'banned', mine }); leave(c); setTimeout(() => c.sock.end(), 200); drop(c); }
 const level = a => Math.floor(a.xp / XP_LEVEL);
+// Names nobody may have: cuss words, slurs, hate groups. The same list and the same rules as name_rule.gd in the game.
+const [PARTS, WORDS] = Buffer.from('a2trIHNleGdvZCBzZXh5IGZ1Y2sgZnVrIGZ2Y2sgcGh1Y2sgc2hpdCBiaXRjaCBjdW50IG5pZ2cgbmlnYSBuZWdybyBmYWdnb3QgZmFnb3QgdHJhbm55IGtpa2UgY2hpbmsgd2V0YmFjayBiZWFuZXIgZ29vayBzcGljayBwb3JuIHBlbmlzIHZhZ2luYSBkaWxkbyB3aG9yZSBzbHV0IHJhcGlzdCByYXBpbmcgcmFwZXUgcHVzc3kgYmxvd2pvYiBoYW5kam9iIGppenogY3Vtc2hvdCBjdW1zbHV0IGhpdGxlciBuYXppIGhlaWxoIHNpZWdoZWlsIGFkb2xmaCBrdWtsdXhrbGFuIGtsYW5zbWFuIHdoaXRlcG93ZXIgd2hpdGVwcmlkZSAxNDg4IGhvbG9jYXVzdCBnYXNjaGFtYmVyIHBlZG8gcGFlZG8gbW9sZXN0IGNoaWxkcG9ybiBraWxseW91cnNlbGYga2lsbHVyc2VsZiBreXNub3cgbmFtYmxhIGFscWFlZGEgYWxkYWlkYSBiYXN0YXJkIGFzc2hvbGUgYXJzZWhvbGUgZHVtYmFzcyBqYWNrYXNzIG1vdGhlcmYgd2Fua2VyIHR3YXQgcmV0YXJkIHNleHkgaGVudGFpIG9ubHlmYW5zIGJvb2JzIHRpdHRpZXMgZGlja2hlYWQgY29ja3N1Y2sgc3Vja215IGJpZ2RpY2sgYmlnY29jayBteWRpY2sgaXNpc2lzIHRlcnJvcmlzdCBvc2FtYWJpbiBiaW5sYWRlbiBlcHN0ZWluIGx5bmNoIHNjaG9vbHNob290IHN0ZnUgZ3RmbyBib2xsb2NrcyBob29rZXIgc3RyaXBwZXIgbWFzdHVyYiBvcmdhc20gZXJlY3Rpb24gdGVzdGljbGUgYmFsbHNhY2sgbnV0c2FjayBzcGVybXxhc3MgYXJzZSBra2sga3lzIHNleCBjdW0gZmFnIGRpY2sgY29jayB0aXQgdGl0cyByYXBlIHNwaWMgY29vbiBpc2lzIGFuYWwgYW51cyBuaWcgaG9lIHRob3QgbWlsZiBiZHNtIG51ZGUgbnVkZXMgaGVpbCBoaDg4IGtra2sga2lsbF9hbGwgaG9tbyBkeWtlIHBha2kgamFwIHBpc3MgcHJpY2sgYmFsbHMgY29jYWluZSBtZXRoIGhlcm9pbiB3dGY=', 'base64').toString().split('|').map(s => s.split(' '));
+const FINE = ['snigger', 'raccoon', 'therapist', 'scunthorpe', 'sussex', 'essex', 'middlesex', 'shiitake', 'shitake', 'torpedo', 'torpedoes', 'japanese', 'ashitaka'];
+const LOOKS = { 0: 'o', 1: 'i', 3: 'e', 4: 'a', 5: 's', 6: 'g', 7: 't', 8: 'b', 9: 'g' };
+const thin = s => s.replace(/(.)\1+/g, '$1'), letters = (s, how) => [...s].map(k => how && k === '1' ? 'l' : LOOKS[k] || k).join('');
+const badName = name => {
+  let cut = String(name).replace(/([^A-Z])(?=[A-Z])/g, '$1 '), tight = String(name).toLowerCase().replace(/[_ ]/g, '');
+  for (const f of FINE) { tight = tight.replaceAll(f, '*'); cut = cut.replace(new RegExp(f, 'gi'), '*'); }
+  const forms = [tight, letters(tight), letters(tight, 1)]; forms.push(...forms.map(thin));
+  if (PARTS.some(p => forms.some(f => f.includes(p) || p.length > 5 && f.includes(thin(p))))) return true;
+  cut = cut.toLowerCase();
+  return [cut.replaceAll('_', ' '), letters(cut).replaceAll('_', ' '), tight, letters(tight), letters(tight, 1), cut.replace(/[^a-z]/g, ' ')]
+    .some(l => l.split(' ').some(w => w && (WORDS.includes(w) || /^k{3,}$/.test(w) || w.length > 3 && WORDS.includes(w.replace(/s$/, '')))));
+};
 const view = a => ({ id: a.id, name: a.name, level: level(a), xp: a.xp, online: online.has(a.id), room: online.get(a.id)?.room?.code || '' });
 
 // ---------------------------------------------------------------- websocket framing
@@ -88,6 +102,9 @@ const byName = n => accounts[names.get(String(n || '').toLowerCase())];
 const friends = c => send(c, { t: 'friends', friends: c.acc.friends.map(i => accounts[i]).filter(Boolean).map(view), requests: c.acc.requests.map(i => accounts[i]).filter(Boolean).map(view) });
 const tell = id => { const o = online.get(id); if (o) friends(o); };
 const footballList = () => Object.fromEntries(['td', 'tk', 'w'].map(k => [k, Object.values(accounts).filter(a => a.fb && a.fb[k] > 0).sort((a, b) => b.fb[k] - a.fb[k] || a.made - b.made).slice(0, 10).map(a => [a.name, a.fb[k]])]));
+// The leaderboard in the main lobby: most wins and most coins. Sorted at most every five seconds, however many are looking.
+let top = null, topAt = 0;
+const topList = () => { if (!top || Date.now() - topAt > 5000) { topAt = Date.now(); top = Object.fromEntries(['w', 'c'].map(k => [k, Object.values(accounts).filter(a => a.top && a.top[k] > 0).sort((a, b) => b.top[k] - a.top[k] || a.made - b.made).slice(0, 10).map(a => ({ id: a.id, name: a.name, n: a.top[k], online: online.has(a.id) }))])); } return top; };
 const ops = {
   hello(c, m) {
     if (c.acc) return; if (m.v !== VERSION) return fail(c, 'Update the game to play online');
@@ -101,11 +118,12 @@ const ops = {
       a = accounts[back ? m.id : crypto.randomBytes(6).toString('hex')] = { id: '', name, key: sha(secret), xp: 0, friends: [], requests: [], stats: { matches: 0, wins: 0, monster: 0 }, made: Date.now() };
       a.id = Object.keys(accounts).find(k => accounts[k] === a); names.set(name.toLowerCase(), a.id); dirty = true; if (!back) send(c, { t: 'secret', id: a.id, secret });
     }
+    if (badName(a.name)) { names.delete(a.name.toLowerCase()); do a.name = 'Duskling' + crypto.randomInt(1000, 99999); while (names.has(a.name.toLowerCase())); names.set(a.name.toLowerCase(), a.id); dirty = true; }
     const old = online.get(a.id); if (old && old !== c) { fail(old, 'Signed in somewhere else'); old.sock.end(); drop(old); }
     c.acc = a; online.set(a.id, c); send(c, { t: 'account', ...view(a), stats: a.stats }); friends(c); send(c, stats()); greetMod(c); touch(); for (const f of a.friends) tell(f);
   },
   name(c, m) {
-    const n = String(m.name || '').trim(); if (!/^[A-Za-z0-9_]{3,16}$/.test(n)) return fail(c, 'Names are 3 to 16 letters, numbers or _'); const o = names.get(n.toLowerCase()); if (o && o !== c.acc.id) return fail(c, 'That name is taken');
+    const n = String(m.name || '').trim(); if (!/^[A-Za-z0-9_]{3,16}$/.test(n)) return fail(c, 'Names are 3 to 16 letters, numbers or _'); if (badName(n) && !c.owner) return fail(c, 'That name is not allowed'); const o = names.get(n.toLowerCase()); if (o && o !== c.acc.id) return fail(c, 'That name is taken');
     names.delete(c.acc.name.toLowerCase()); c.acc.name = n; names.set(n.toLowerCase(), c.acc.id); dirty = true; send(c, { t: 'account', ...view(c.acc), stats: c.acc.stats }); for (const f of c.acc.friends) tell(f);
   },
   rooms(c) { send(c, stats()); }, create(c, m) { open(c, !!m.public); }, join(c, m) { join(c, rooms.get(String(m.code || '').toUpperCase().trim())); },
@@ -118,7 +136,9 @@ const ops = {
   leave(c) { leave(c); }, kick() { },
   // Football numbers for the board in the main lobby. Only upwards, and never crazy numbers.
   football(c, m) { const f = c.acc.fb || (c.acc.fb = { td: 0, tk: 0, w: 0 }); for (const k of ['td', 'tk', 'w']) if (Number.isFinite(m[k])) f[k] = Math.max(f[k], Math.min(9999, Math.max(0, Math.floor(m[k])))); dirty = true; },
-  board(c) { send(c, { t: 'board', fb: footballList(), rows: Object.values(accounts).sort((a, b) => b.xp - a.xp || a.made - b.made).slice(0, 10).map(view), rank: 1 + Object.values(accounts).filter(a => a.xp > c.acc.xp).length }); },
+  // Wins only go up. Coins are what somebody has right now.
+  score(c, m) { const t = c.acc.top || (c.acc.top = { w: 0, c: 0 }); if (Number.isFinite(m.w)) t.w = Math.max(t.w, Math.min(99999, Math.max(0, Math.floor(m.w)))); if (Number.isFinite(m.c)) t.c = Math.min(9999999, Math.max(0, Math.floor(m.c))); dirty = true; },
+  board(c) { send(c, { t: 'board', fb: footballList(), top: topList(), rows: Object.values(accounts).sort((a, b) => b.xp - a.xp || a.made - b.made).slice(0, 10).map(view), rank: 1 + Object.values(accounts).filter(a => a.xp > c.acc.xp).length }); },
   friend_add(c, m) {
     const a = byName(m.name) || accounts[m.id], me = c.acc; if (!a || a === me) return fail(c, 'No player with that name'); if (me.friends.includes(a.id)) return fail(c, 'You are already friends');
     if (me.requests.includes(a.id)) return ops.friend_yes(c, { id: a.id }); if (!a.requests.includes(me.id)) { if (a.requests.length >= 50) return fail(c, 'They have too many requests'); a.requests.push(me.id); dirty = true; } tell(a.id); send(c, { t: 'note', text: 'Friend request sent to ' + a.name });
