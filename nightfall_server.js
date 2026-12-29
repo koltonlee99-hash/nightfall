@@ -17,6 +17,10 @@ const isOwnerCode = s => { if (typeof s !== 'string' || !/^[A-Z0-9]{8}$/.test(s)
 // A ban follows the account's key, and the internet address for one day. Kept in bans.json and also on the owner's headset, which puts them back if a free host wiped the file.
 const BANS = path.join(DATA, 'bans.json'), DAY = 864e5; let bans = {}; try { bans = JSON.parse(fs.readFileSync(BANS, 'utf8')); } catch { }
 const saveBans = () => { try { fs.writeFileSync(BANS, JSON.stringify(bans)); } catch (e) { console.error('save failed', e.message); } };
+// Who was let back in. A headset that still thinks it is banned hears it from here. If the host forgot everything, the headset itself says that it is banned, so nobody slips in.
+const FREED = path.join(DATA, 'freed.json'); let freed = {}; try { freed = JSON.parse(fs.readFileSync(FREED, 'utf8')); } catch { }
+const saveFreed = () => { try { fs.writeFileSync(FREED, JSON.stringify(freed)); } catch (e) { console.error('save failed', e.message); } };
+const sendFreed = c => send(c, { t: 'freed', list: Object.keys(freed).slice(-500) });
 const isBanned = (key, ip) => Object.hasOwn(bans, key) || Object.values(bans).some(b => b.ip === ip && b.at + DAY > Date.now());
 const sendBans = c => send(c, { t: 'bans', list: Object.entries(bans).map(([key, b]) => ({ key, ...b })) });
 // Reports wait here until the owner has seen them.
@@ -30,7 +34,7 @@ const sendMods = c => send(c, { t: 'mod_list', list: Object.entries(mods.on).map
 const keepers = r => { const peers = [...r.members].filter(([, m]) => isMod(m)).map(([p]) => p); for (const m of r.members.values()) send(m, { t: 'mods', peers }); };
 const greetMod = c => { if (isMod(c)) send(c, { t: 'mod', on: true }); else if (Object.hasOwn(mods.gone, c.acc.key)) { send(c, { t: 'mod', on: false }); delete mods.gone[c.acc.key]; saveMods(); } };
 const owners = r => { const peers = [...r.members].filter(([, m]) => m.owner).map(([p]) => p); for (const m of r.members.values()) send(m, { t: 'owners', peers }); };
-function kick(c) { send(c, { t: 'banned' }); leave(c); setTimeout(() => c.sock.end(), 200); drop(c); }
+function kick(c, mine = true) { send(c, { t: 'banned', mine }); leave(c); setTimeout(() => c.sock.end(), 200); drop(c); }
 const level = a => Math.floor(a.xp / XP_LEVEL);
 const view = a => ({ id: a.id, name: a.name, level: level(a), xp: a.xp, online: online.has(a.id), room: online.get(a.id)?.room?.code || '' });
 
@@ -88,7 +92,9 @@ const ops = {
   hello(c, m) {
     if (c.acc) return; if (m.v !== VERSION) return fail(c, 'Update the game to play online');
     c.owner = isOwnerCode(m.owner); const known = typeof m.secret === 'string' && /^[0-9a-f]{48}$/.test(m.secret) && /^[0-9a-f]{12}$/.test(m.id);
-    if (!c.owner && isBanned(known ? sha(m.secret) : '-', c.ip)) return kick(c);
+    const mykey = known ? sha(m.secret) : '-';
+    if (!c.owner && known && m.banned === true && !Object.hasOwn(bans, mykey) && !Object.hasOwn(freed, mykey)) { const n = String(m.name || ''); bans[mykey] = { name: /^[A-Za-z0-9_]{3,16}$/.test(n) ? n : '?', ip: '', at: Date.now() }; saveBans(); for (const o of clients) if (o.owner && o.acc) sendBans(o); }
+    if (!c.owner && isBanned(mykey, c.ip)) return kick(c, Object.hasOwn(bans, mykey));
     let a = accounts[m.id]; if (!a || typeof m.secret !== 'string' || a.key !== sha(m.secret)) {
       // a free host may have forgotten everybody: the same headset gets the same account id back
       const back = known && !accounts[m.id]; if (c.made) return; c.made = true; const secret = back ? m.secret : crypto.randomBytes(24).toString('hex'); let name; do name = 'Duskling' + crypto.randomInt(1000, 99999); while (names.has(name.toLowerCase()));
@@ -130,6 +136,8 @@ const ops = {
   owner(c, m) {
     c.tries = (c.tries || 0) + 1; if (!c.owner && c.tries <= 5) c.owner = isOwnerCode(m.code); send(c, { t: 'owner', ok: c.owner }); if (!c.owner) return;
     if (Array.isArray(m.bans)) for (const b of m.bans.slice(0, 500)) if (b && /^[0-9a-f]{64}$/.test(b.key) && !Object.hasOwn(bans, b.key)) bans[b.key] = { name: String(b.name || '?').slice(0, 16), ip: String(b.ip || '').slice(0, 64), at: +b.at || 0 };
+    if (Array.isArray(m.freed)) for (const k of m.freed.slice(-500)) if (typeof k === 'string' && /^[0-9a-f]{64}$/.test(k)) { if (!(Array.isArray(m.bans) && m.bans.some(b => b && b.key === k))) { freed[k] = 1; delete bans[k]; } }
+    for (const k of Object.keys(freed)) if (Object.hasOwn(bans, k)) delete bans[k]; saveFreed(); sendFreed(c);
     saveBans(); for (const o of [...clients]) if (o.acc && !o.owner && Object.hasOwn(bans, o.acc.key)) kick(o); sendBans(c);
     if (Array.isArray(m.mods)) for (const b of m.mods.slice(0, 200)) if (b && /^[0-9a-f]{64}$/.test(b.key) && !Object.hasOwn(mods.on, b.key) && !Object.hasOwn(bans, b.key)) { mods.on[b.key] = String(b.name || '?').slice(0, 16); const o = [...online.values()].find(o => o.acc.key === b.key); if (o) { greetMod(o); if (o.room) keepers(o.room); } }
     saveMods(); sendMods(c); if (reports.length) send(c, { t: 'reports', list: reports }); if (c.room) owners(c.room);
@@ -142,9 +150,9 @@ const ops = {
   ban(c, m) {
     if (!c.owner) return fail(c, 'Only the owner can do that'); const named = m.name ? byName(m.name) : null; if (m.name && !named) return fail(c, 'No player with that name');
     const t = named ? online.get(named.id) : m.peer ? c.room?.members.get(+m.peer) : online.get(m.id), a = named || t?.acc; if (!a || a === c.acc || t?.owner) return fail(c, 'That player cannot be banned');
-    bans[a.key] = { name: a.name, ip: !t || t.ip === c.ip ? '' : t.ip, at: Date.now() }; saveBans(); if (Object.hasOwn(mods.on, a.key)) { delete mods.on[a.key]; mods.gone[a.key] = 1; saveMods(); sendMods(c); } if (t) kick(t); send(c, { t: 'note', text: 'Banned ' + a.name }); sendBans(c); ops.who(c);
+    bans[a.key] = { name: a.name, ip: !t || t.ip === c.ip ? '' : t.ip, at: Date.now() }; saveBans(); delete freed[a.key]; saveFreed(); sendFreed(c); if (Object.hasOwn(mods.on, a.key)) { delete mods.on[a.key]; mods.gone[a.key] = 1; saveMods(); sendMods(c); } if (t) kick(t); send(c, { t: 'note', text: 'Banned ' + a.name }); sendBans(c); ops.who(c);
   },
-  unban(c, m) { if (!c.owner) return fail(c, 'Only the owner can do that'); const key = m.name ? Object.keys(bans).find(k => bans[k].name.toLowerCase() === String(m.name).toLowerCase()) : m.key; if (!key || !Object.hasOwn(bans, key)) return fail(c, 'Nobody banned has that name'); const n = bans[key].name; delete bans[key]; saveBans(); send(c, { t: 'note', text: 'Unbanned ' + n }); sendBans(c); },
+  unban(c, m) { if (!c.owner) return fail(c, 'Only the owner can do that'); const key = m.name ? Object.keys(bans).find(k => bans[k].name.toLowerCase() === String(m.name).toLowerCase()) : m.key; if (!key || !Object.hasOwn(bans, key)) return fail(c, 'Nobody banned has that name'); const n = bans[key].name; delete bans[key]; saveBans(); freed[key] = 1; saveFreed(); sendFreed(c); send(c, { t: 'note', text: 'Unbanned ' + n }); sendBans(c); },
   who(c) { if (!c.owner) return fail(c, 'Only the owner can do that'); send(c, { t: 'who', list: [...online.values()].filter(o => o !== c).slice(0, 40).map(o => ({ id: o.acc.id, name: o.acc.name, level: level(o.acc) })) }); },
   report(c, m) {
     c.reported = (c.reported || []).filter(t => Date.now() - t < 600000); if (c.reported.length >= 10) return fail(c, 'Too many reports. Try again later.'); c.reported.push(Date.now());
